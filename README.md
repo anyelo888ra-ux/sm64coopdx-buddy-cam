@@ -12,11 +12,11 @@ Mod multijugador para **sm64coopdx** inspirado en el concepto de *"Mario 64, per
 
 ## Instalación
 
-1. Descarga el archivo `.lua` desde la sección **Releases** (o clona este repositorio).
-2. Copia el archivo (por ejemplo `camara_prestada_dx.lua`) dentro de la carpeta `mods/` de tu instalación de **sm64coopdx**.
-3. Abre el juego, activa el mod en el menú de mods y entra a una partida multijugador con al menos **2 jugadores**.
+1. Descarga el archivo desde la rama `main`: [camara_prestada_dx.lua](https://github.com/anyelo888ra-ux/sm64coopdx-buddy-cam/blob/main/camara_prestada_dx.lua) (clic en *Download raw file* o copia el contenido).
+2. Coloca `camara_prestada_dx.lua` dentro de la carpeta `mods/` de tu instalación de **sm64coopdx**.
+3. Abre el juego, activa **Cámara Prestada DX** en el menú de mods y entra a una partida multijugador con al menos **2 jugadores**.
 
-> Nota: Este repositorio **no** incluye ROMs ni archivos protegidos de Nintendo.
+> Nota: Aún no hay un **Release** publicado; el enlace apunta directamente a `main`. Este repositorio **no** incluye ROMs ni archivos protegidos de Nintendo.
 
 ## Controles y comandos
 
@@ -30,10 +30,11 @@ Mod multijugador para **sm64coopdx** inspirado en el concepto de *"Mario 64, per
 
 ## Estado del proyecto
 
-- Versión inicial funcional en un solo archivo `.lua` (con sincronización vía `gGlobalSyncTable` y HUD en `DJUI`).
-- Próximas mejoras ideas: textura PNG real de grieta, sonidos al romper el lente y opción de bloquear robos en el host.
+- Versión inicial en `main` (un solo archivo `.lua` con sincronización vía `gGlobalSyncTable` y HUD en `DJUI`).
+- Pendiente: publicar el primer **Release** (`v0.1.0` / `v1.0`), textura PNG real de grieta, sonidos al romper el lente y opción de bloquear robos en el host.
 
 ## Créditos y licencia
 
+- Autor: `anyelo888ra-ux`
 - Inspiración del concepto: video de **Boludioses** en YouTube.
 - Revisa el archivo `LICENSE` (si agregas MIT u otra licencia abierta) antes de publicar releases.
