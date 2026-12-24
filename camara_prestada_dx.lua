@@ -1,7 +1,7 @@
 -- name: Cámara Prestada DX
--- description: v0.2.0 - Camara con direccion real del jugador, visor/monitor para el dueno, zoom, temblor, modo caos, tripode con grieta y robo.
+-- description: v0.4.0 - HUD completo sin desbordes, visor activo para todos al iniciar, bloqueo de camara, respawn al caer del mapa, tripode con grieta y modo caos.
 
--- ================= CONFIGURACIÓN Y ESTADO GLOBAL =================
+-- ================= ESTADO GLOBAL =================
 local gCamOwner = -1
 local gMode = "lakitu"         -- "player" | "tripod" | "lakitu"
 local gTripodPos = { x = 0, y = 0, z = 0 }
@@ -12,12 +12,13 @@ local gActive = false
 local gLastMsg = ""
 local gMsgTimer = 0
 
--- Ajustes locales del jugador
-local gOwnerPreview = false    -- true = el dueno ve la toma de la camara en vez de su vista normal
+-- Ajustes locales (visor activo desde el inicio para todos, sin depender de R)
+local gViewerEnabled = true
 local gCamDistance = 420
 local gCamHeight = 170
 local gShakeTimer = 0
 local gChaosTimer = 0
+local gLastMsgTick = 0
 
 gGlobalSyncTable.camOwner = -1
 gGlobalSyncTable.camMode = "lakitu"
@@ -30,11 +31,24 @@ gGlobalSyncTable.crackTimer = 0
 gGlobalSyncTable.lastMsg = ""
 gGlobalSyncTable.msgTimer = 0
 gGlobalSyncTable.chaosEnabled = false
+gGlobalSyncTable.lockCam = true
 
 -- ================= UTILIDADES =================
+local function safe_text(str, maxLen)
+    if type(str) ~= "string" then return "" end
+    return string.sub(str, 1, maxLen or 44)
+end
+
 local function show_global_msg(text, frames)
-    gGlobalSyncTable.lastMsg = text
+    gGlobalSyncTable.lastMsg = safe_text(text, 52)
     gGlobalSyncTable.msgTimer = frames or 120
+end
+
+local function notify_local_once(text)
+    if gLastMsgTick <= 0 then
+        djui_chat_message_create(safe_text(text, 64))
+        gLastMsgTick = 20
+    end
 end
 
 local function count_active_players()
@@ -77,12 +91,10 @@ end
 local function on_update()
     local players = count_active_players()
     gActive = (players >= 2)
-
     local npLocal = gNetworkPlayers[0]
 
-    if gShakeTimer > 0 then
-        gShakeTimer = gShakeTimer - 1
-    end
+    if gShakeTimer > 0 then gShakeTimer = gShakeTimer - 1 end
+    if gLastMsgTick > 0 then gLastMsgTick = gLastMsgTick - 1 end
 
     if network_is_server() then
         if not gActive then
@@ -98,7 +110,7 @@ local function on_update()
                     if gNetworkPlayers[i].connected and gNetworkPlayers[i].globalIndex ~= npLocal.globalIndex then
                         gGlobalSyncTable.camOwner = gNetworkPlayers[i].globalIndex
                         gGlobalSyncTable.camMode = "player"
-                        show_global_msg(gNetworkPlayers[i].name .. " ahora lleva la camara!", 120)
+                        show_global_msg(safe_text(gNetworkPlayers[i].name, 16) .. " lleva la camara", 120)
                         break
                     end
                 end
@@ -111,7 +123,7 @@ local function on_update()
                 gGlobalSyncTable.msgTimer = gGlobalSyncTable.msgTimer - 1
             end
 
-            -- Modo Caos: cambia de dueño cada ~7 segundos
+            -- Modo Caos (rota dueño y ángulo cada ~7s)
             if gGlobalSyncTable.chaosEnabled then
                 gChaosTimer = gChaosTimer + 1
                 if gChaosTimer >= 210 then
@@ -128,7 +140,7 @@ local function on_update()
                         gGlobalSyncTable.camMode = "player"
                         gGlobalSyncTable.tripodFallen = false
                         gGlobalSyncTable.tripodYaw = math.random(0, 65535)
-                        show_global_msg("CAOS! Ahora " .. pick.name .. " tiene la camara!", 120)
+                        show_global_msg("CAOS! Camara: " .. safe_text(pick.name, 14), 120)
                     end
                 end
             else
@@ -139,13 +151,18 @@ local function on_update()
             if ownerM == nil then
                 gGlobalSyncTable.camOwner = -1
                 gGlobalSyncTable.camMode = "lakitu"
-                show_global_msg("El camarografo se desconecto. Volviendo a Lakitu!", 120)
+                show_global_msg("Camarografo desconectado. Lakitu", 120)
             else
-                if gGlobalSyncTable.camMode == "player" and ownerM.pos.y < ownerM.floorHeight - 800 then
-                    gGlobalSyncTable.camMode = "lakitu"
-                    show_global_msg("La camara se cayo al vacio! Respawn con Lakitu...", 150)
+                -- Respawn al caer fuera del mapa / vacío
+                if ownerM.pos.y < -3000 then
+                    mario_set_forward_vel(ownerM, 0)
+                    vec3f_set(ownerM.pos, 0, 1200, 0)
+                    gGlobalSyncTable.camMode = "player"
+                    gGlobalSyncTable.tripodFallen = false
+                    show_global_msg("Respawn por caida del mapa!", 140)
                 end
 
+                -- Detectar si tumban el trípode
                 if gGlobalSyncTable.camMode == "tripod" and not gGlobalSyncTable.tripodFallen then
                     for i = 0, MAX_PLAYERS - 1 do
                         if gNetworkPlayers[i].connected then
@@ -154,11 +171,11 @@ local function on_update()
                                 pm.pos.x, pm.pos.y, pm.pos.z,
                                 gGlobalSyncTable.tripodX, gGlobalSyncTable.tripodY, gGlobalSyncTable.tripodZ
                             )
-                            local isMovingFast = pm.forwardVel > 24 or pm.hurtCounter > 0
-                            if d < 140 and isMovingFast then
+                            if d < 145 and (pm.forwardVel > 24 or pm.hurtCounter > 0) then
                                 gGlobalSyncTable.tripodFallen = true
                                 gGlobalSyncTable.crackTimer = 180
-                                show_global_msg(pm.playerIndex == 0 and npLocal.name or gNetworkPlayers[i].name .. " tumbo el tripode!", 150)
+                                local who = (pm.playerIndex == 0) and npLocal.name or gNetworkPlayers[i].name
+                                show_global_msg(safe_text(who, 14) .. " tumbo el tripode!", 150)
                                 break
                             end
                         end
@@ -189,7 +206,6 @@ local function compute_camera_transform(ownerM, targetM)
     local camX, camY, camZ, focusX, focusY, focusZ
 
     if gMode == "player" then
-        -- Colocada ligeramente detrás/arriba del hombro mirando hacia donde mira el dueño
         camX = ownerM.pos.x - forwardX * (gCamDistance * 0.45)
         camY = ownerM.pos.y + gCamHeight
         camZ = ownerM.pos.z - forwardZ * (gCamDistance * 0.45)
@@ -197,7 +213,7 @@ local function compute_camera_transform(ownerM, targetM)
         focusX = ownerM.pos.x + forwardX * gCamDistance
         focusY = ownerM.pos.y + 95
         focusZ = ownerM.pos.z + forwardZ * gCamDistance
-    elseif gMode == "tripod" then
+    else
         local tYawRad = angle_to_rad(gTripodYaw)
         camX = gTripodPos.x
         camY = gTripodPos.y
@@ -235,27 +251,26 @@ local function on_mario_update(m)
     local npLocal = gNetworkPlayers[0]
     local isOwner = (npLocal.globalIndex == gCamOwner)
 
-    -- Temblor si el jugador recibe daño o cae fuerte
-    if m.hurtCounter > 0 or m.peakHeight - m.pos.y > 900 and m.vel.y < -50 then
+    if m.hurtCounter > 0 or (m.peakHeight - m.pos.y > 900 and m.vel.y < -50) then
         trigger_shake(14)
     end
 
     -- Zoom con D-Pad Arriba / Abajo
     if (m.controller.buttonPressed & U_JPAD) ~= 0 then
         gCamDistance = math.max(180, gCamDistance - 80)
-        djui_chat_message_create("Zoom de camara: " .. gCamDistance)
+        notify_local_once("Zoom: " .. gCamDistance)
     elseif (m.controller.buttonPressed & D_JPAD) ~= 0 then
         gCamDistance = math.min(900, gCamDistance + 80)
-        djui_chat_message_create("Zoom de camara: " .. gCamDistance)
+        notify_local_once("Zoom: " .. gCamDistance)
     end
 
-    -- Botón R: el dueño alterna su visor para ver la toma de la cámara
-    if isOwner and (m.controller.buttonPressed & R_TRIG) ~= 0 then
-        gOwnerPreview = not gOwnerPreview
-        djui_chat_message_create(gOwnerPreview and "Visor de camara: ON" or "Visor de camara: OFF")
+    -- R: alternar visor local (ya viene activo para todos al iniciar)
+    if (m.controller.buttonPressed & R_TRIG) ~= 0 then
+        gViewerEnabled = not gViewerEnabled
+        notify_local_once(gViewerEnabled and "Visor: ON" or "Visor: OFF")
     end
 
-    -- Botón L: plantar o recoger trípode
+    -- L: plantar, levantar trípode caído o recoger
     if isOwner and (m.controller.buttonPressed & L_TRIG) ~= 0 then
         if gMode == "player" then
             gGlobalSyncTable.camMode = "tripod"
@@ -264,16 +279,19 @@ local function on_mario_update(m)
             gGlobalSyncTable.tripodZ = m.pos.z
             gGlobalSyncTable.tripodYaw = m.faceAngle.y
             gGlobalSyncTable.tripodFallen = false
-            show_global_msg(npLocal.name .. " puso el tripode!", 120)
+            show_global_msg(safe_text(npLocal.name, 14) .. " puso el tripode", 120)
+        elseif gMode == "tripod" and gTripodFallen then
+            gGlobalSyncTable.tripodFallen = false
+            gGlobalSyncTable.crackTimer = 0
+            show_global_msg("Tripode levantado y reparado", 100)
         elseif gMode == "tripod" then
             gGlobalSyncTable.camMode = "player"
             gGlobalSyncTable.tripodFallen = false
-            gOwnerPreview = false
-            show_global_msg(npLocal.name .. " recogio el tripode!", 90)
+            show_global_msg(safe_text(npLocal.name, 14) .. " recogio el tripode", 90)
         end
     end
 
-    -- Botón B: robar cámara cerca del dueño o del trípode
+    -- B: robar cámara cerca del dueño o del trípode
     if not isOwner and (m.controller.buttonPressed & B_BUTTON) ~= 0 then
         local ownerM = get_player_by_global_index(gCamOwner)
         local nearOwner = ownerM ~= nil and vec_dist(m.pos.x, m.pos.y, m.pos.z, ownerM.pos.x, ownerM.pos.y, ownerM.pos.z) < 190
@@ -284,22 +302,22 @@ local function on_mario_update(m)
             gGlobalSyncTable.camMode = "player"
             gGlobalSyncTable.tripodFallen = false
             trigger_shake(18)
-            show_global_msg(npLocal.name .. " se robo la camara!", 120)
+            show_global_msg(safe_text(npLocal.name, 14) .. " robo la camara!", 120)
         end
     end
 
     local ownerM, ownerNP = get_player_by_global_index(gCamOwner)
     local shouldUseCustomCam = false
 
-    if gMode ~= "lakitu" and ownerM ~= nil then
+    if gViewerEnabled and gMode ~= "lakitu" and ownerM ~= nil then
         local sameArea = (ownerNP.currLevelNum == npLocal.currLevelNum and ownerNP.currAreaIndex == npLocal.currAreaIndex)
         if sameArea then
             if not isOwner then
                 local dist = vec_dist(m.pos.x, m.pos.y, m.pos.z, ownerM.pos.x, ownerM.pos.y, ownerM.pos.z)
-                if dist <= 2400 then
+                if dist <= 2600 then
                     shouldUseCustomCam = true
                 end
-            elseif gOwnerPreview then
+            else
                 shouldUseCustomCam = true
             end
         end
@@ -315,36 +333,34 @@ local function on_mario_update(m)
     end
 end
 
--- ================= HUD, VISOR Y GRIETA =================
+-- ================= HUD COMPLETO SIN DESBORDES =================
 local function draw_crack_effect(w, h)
-    djui_hud_set_color(255, 255, 255, 220)
+    djui_hud_set_color(255, 255, 255, 215)
     local cx = w * 0.5
     local cy = h * 0.5
 
-    for i = -8, 8 do
-        djui_hud_render_rect(cx + i * 24, cy + i * 14, 18, 3)
-        djui_hud_render_rect(cx - i * 18, cy + i * 20, 14, 2)
+    for i = -7, 7 do
+        djui_hud_render_rect(cx + i * 22, cy + i * 13, 16, 2)
+        djui_hud_render_rect(cx - i * 16, cy + i * 18, 12, 2)
     end
-    djui_hud_render_rect(cx - 120, cy - 10, 80, 2)
-    djui_hud_render_rect(cx + 35, cy - 55, 65, 2)
-    djui_hud_render_rect(cx - 60, cy + 50, 75, 2)
-    djui_hud_render_rect(cx + 20, cy + 30, 90, 2)
+    djui_hud_render_rect(cx - 110, cy - 10, 72, 2)
+    djui_hud_render_rect(cx + 32, cy - 50, 58, 2)
+    djui_hud_render_rect(cx - 56, cy + 46, 68, 2)
 
-    djui_hud_set_color(180, 20, 20, 45)
+    djui_hud_set_color(180, 20, 20, 40)
     djui_hud_render_rect(0, 0, w, h)
 end
 
 local function draw_monitor_frame(w, h, isOwner)
-    -- Marco tipo monitor / REC para que el dueño sienta que ve la cámara
-    djui_hud_set_color(220, 30, 30, 220)
-    djui_hud_render_rect(w - 130, 16, 12, 12)
-    djui_hud_set_color(255, 255, 255, 240)
-    djui_hud_print_text(isOwner and "REC (VISOR)" or "LIVE CAM", w - 112, 14, 0.55)
+    djui_hud_set_color(220, 30, 30, 210)
+    djui_hud_render_rect(w - 118, 44, 9, 9)
+    djui_hud_set_font(FONT_NORMAL)
+    djui_hud_set_color(255, 255, 255, 230)
+    djui_hud_print_text(isOwner and "REC" or "LIVE", w - 103, 42, 0.45)
 
-    -- Bordes sutiles de monitor
-    djui_hud_set_color(255, 255, 255, 55)
-    djui_hud_render_rect(24, 52, w - 48, 2)
-    djui_hud_render_rect(24, h - 36, w - 48, 2)
+    djui_hud_set_color(255, 255, 255, 45)
+    djui_hud_render_rect(20, 68, w - 40, 2)
+    djui_hud_render_rect(20, h - 28, w - 40, 2)
 end
 
 local function on_hud_render()
@@ -358,7 +374,7 @@ local function on_hud_render()
         draw_crack_effect(w, h)
     end
 
-    if gActive and gMode ~= "lakitu" and (not isOwner or gOwnerPreview) then
+    if gActive and gViewerEnabled and gMode ~= "lakitu" then
         draw_monitor_frame(w, h, isOwner)
     end
 
@@ -366,62 +382,60 @@ local function on_hud_render()
 
     local statusText = ""
     if not gActive then
-        statusText = "Camara Prestada DX: Esperando 2do jugador..."
+        statusText = "Esperando 2do jugador..."
     else
         local _, ownerNP = get_player_by_global_index(gCamOwner)
-        local ownerName = ownerNP and ownerNP.name or "Nadie"
+        local ownerName = safe_text(ownerNP and ownerNP.name or "Nadie", 12)
         local chaosTag = gGlobalSyncTable.chaosEnabled and " [CAOS]" or ""
+        local lockTag = gGlobalSyncTable.lockCam and " [LOCK]" or ""
         if gMode == "lakitu" then
-            statusText = "Camara: LAKITU | Dueno: " .. ownerName .. chaosTag
+            statusText = "LAKITU | " .. ownerName .. chaosTag .. lockTag
         elseif gMode == "player" then
-            statusText = "Camara: " .. ownerName .. " (L: Tripode | R: Visor | B: Robar)" .. chaosTag
+            statusText = ownerName .. " (L:Trip B:Rob R:Vis)" .. chaosTag .. lockTag
         elseif gMode == "tripod" then
-            statusText = gTripodFallen and ("TRIPODE CAIDO (L: Levantar)" .. chaosTag) or ("TRIPODE ACTIVO" .. chaosTag)
+            statusText = (gTripodFallen and "TRIPODE CAIDO (L:Reparar)" or "TRIPODE (L:Recoger)") .. chaosTag
         end
     end
 
-    djui_hud_set_color(0, 0, 0, 140)
-    djui_hud_render_rect(12, 12, djui_hud_measure_text(statusText) * 0.6 + 16, 28)
+    local scale = 0.42
+    local maxBoxW = math.min(w * 0.56, 360)
+    local textW = math.min(djui_hud_measure_text(statusText) * scale, maxBoxW - 12)
+    djui_hud_set_color(0, 0, 0, 145)
+    djui_hud_render_rect(12, 40, textW + 12, 18)
     djui_hud_set_color(255, 255, 255, 255)
-    djui_hud_print_text(statusText, 20, 18, 0.6)
+    djui_hud_print_text(safe_text(statusText, 44), 18, 44, scale)
 
     if gMsgTimer > 0 and gLastMsg ~= "" then
-        local scale = 0.75
-        local tw = djui_hud_measure_text(gLastMsg) * scale
-        djui_hud_set_color(0, 0, 0, 170)
-        djui_hud_render_rect((w - tw) / 2 - 12, 56, tw + 24, 34)
-        djui_hud_set_color(255, 220, 80, 255)
-        djui_hud_print_text(gLastMsg, (w - tw) / 2, 64, scale)
+        local mScale = 0.45
+        local mBoxW = math.min(w * 0.52, 320)
+        local mBoxX = (w - mBoxW) * 0.5
+        djui_hud_set_color(0, 0, 0, 165)
+        djui_hud_render_rect(mBoxX, 82, mBoxW, 20)
+        djui_hud_set_color(255, 225, 90, 255)
+        djui_hud_print_text(safe_text(gLastMsg, 46), mBoxX + 8, 86, mScale)
     end
 end
 
 -- ================= COMANDOS =================
 local function cmd_robar()
-    if not gActive then
-        djui_chat_message_create("Necesitas 2 jugadores para usar el mod.")
-        return true
-    end
+    if not gActive then return true end
     local npLocal = gNetworkPlayers[0]
     gGlobalSyncTable.camOwner = npLocal.globalIndex
     gGlobalSyncTable.camMode = "player"
     gGlobalSyncTable.tripodFallen = false
-    show_global_msg(npLocal.name .. " se robo la camara!", 120)
+    show_global_msg(safe_text(npLocal.name, 14) .. " robo la camara!", 120)
     return true
 end
 
 local function cmd_pasar()
     if not gActive then return true end
     local npLocal = gNetworkPlayers[0]
-    if npLocal.globalIndex ~= gCamOwner then
-        djui_chat_message_create("No tienes la camara para pasarla.")
-        return true
-    end
+    if npLocal.globalIndex ~= gCamOwner then return true end
     for i = 0, MAX_PLAYERS - 1 do
         if gNetworkPlayers[i].connected and gNetworkPlayers[i].globalIndex ~= npLocal.globalIndex then
             gGlobalSyncTable.camOwner = gNetworkPlayers[i].globalIndex
             gGlobalSyncTable.camMode = "player"
-            gOwnerPreview = false
-            show_global_msg(npLocal.name .. " le paso la camara a " .. gNetworkPlayers[i].name .. "!", 120)
+            show_global_msg("Camara pasada a " .. safe_text(gNetworkPlayers[i].name, 14), 120)
             return true
         end
     end
@@ -429,8 +443,8 @@ local function cmd_pasar()
 end
 
 local function cmd_visor()
-    gOwnerPreview = not gOwnerPreview
-    djui_chat_message_create(gOwnerPreview and "Visor activado." or "Visor desactivado.")
+    gViewerEnabled = not gViewerEnabled
+    notify_local_once(gViewerEnabled and "Visor: ON" or "Visor: OFF")
     return true
 end
 
@@ -438,35 +452,56 @@ local function cmd_tripode()
     if not gActive then return true end
     local m = gMarioStates[0]
     local npLocal = gNetworkPlayers[0]
-    if npLocal.globalIndex ~= gCamOwner then
-        djui_chat_message_create("Solo el dueno puede poner el tripode.")
-        return true
-    end
+    if npLocal.globalIndex ~= gCamOwner then return true end
     gGlobalSyncTable.camMode = "tripod"
     gGlobalSyncTable.tripodX = m.pos.x
     gGlobalSyncTable.tripodY = m.pos.y + 120
     gGlobalSyncTable.tripodZ = m.pos.z
     gGlobalSyncTable.tripodYaw = m.faceAngle.y
     gGlobalSyncTable.tripodFallen = false
-    show_global_msg(npLocal.name .. " puso el tripode!", 120)
+    show_global_msg("Tripode colocado", 110)
+    return true
+end
+
+local function cmd_reparar()
+    if gMode ~= "tripod" then return true end
+    gGlobalSyncTable.tripodFallen = false
+    gGlobalSyncTable.crackTimer = 0
+    show_global_msg("Tripode reparado", 100)
+    return true
+end
+
+local function cmd_altura(msg)
+    local val = tonumber(msg)
+    if val then
+        gCamHeight = math.max(60, math.min(500, val))
+        notify_local_once("Altura de camara: " .. gCamHeight)
+    end
+    return true
+end
+
+local function cmd_bloquear()
+    if not network_is_server() then return true end
+    gGlobalSyncTable.lockCam = not gGlobalSyncTable.lockCam
+    show_global_msg(gGlobalSyncTable.lockCam and "Camara bloqueada" or "Camara desbloqueada", 110)
     return true
 end
 
 local function cmd_lakitu()
+    if gGlobalSyncTable.lockCam and not network_is_server() then
+        notify_local_once("Camara bloqueada por el host")
+        return true
+    end
     gGlobalSyncTable.camMode = "lakitu"
     gGlobalSyncTable.tripodFallen = false
-    gOwnerPreview = false
-    show_global_msg("Camara cambiada a Lakitu!", 100)
+    show_global_msg("Camara en Lakitu", 100)
     return true
 end
 
 local function cmd_caos()
-    if not network_is_server() then
-        djui_chat_message_create("Solo el host puede activar o desactivar /caos.")
-        return true
-    end
+    if not network_is_server() then return true end
     gGlobalSyncTable.chaosEnabled = not gGlobalSyncTable.chaosEnabled
-    show_global_msg(gGlobalSyncTable.chaosEnabled and "MODO CAOS ACTIVADO!" or "Modo caos desactivado.", 140)
+    show_global_msg(gGlobalSyncTable.chaosEnabled and "CAOS ON" or "CAOS OFF", 120)
     return true
 end
 
@@ -475,9 +510,12 @@ hook_event(HOOK_UPDATE, on_update)
 hook_event(HOOK_MARIO_UPDATE, on_mario_update)
 hook_event(HOOK_ON_HUD_RENDER, on_hud_render)
 
-hook_chat_command("robar", "Roba la camara a otro jugador", cmd_robar)
-hook_chat_command("pasar", "Pasa la camara a otro jugador", cmd_pasar)
-hook_chat_command("visor", "Alterna la vista de camara para el dueno", cmd_visor)
-hook_chat_command("tripode", "Coloca la camara como tripode", cmd_tripode)
-hook_chat_command("lakitu", "Cambia la vista a Lakitu", cmd_lakitu)
-hook_chat_command("caos", "Activa/desactiva cambio aleatorio de camara (host)", cmd_caos)
+hook_chat_command("robar", "Roba la camara", cmd_robar)
+hook_chat_command("pasar", "Pasa la camara", cmd_pasar)
+hook_chat_command("visor", "Activa/desactiva visor local", cmd_visor)
+hook_chat_command("tripode", "Coloca tripode", cmd_tripode)
+hook_chat_command("reparar", "Repara y levanta el tripode", cmd_reparar)
+hook_chat_command("altura", "Ajusta altura de camara (60-500)", cmd_altura)
+hook_chat_command("bloquear", "Bloquea quitar camara (host)", cmd_bloquear)
+hook_chat_command("lakitu", "Cambia a Lakitu", cmd_lakitu)
+hook_chat_command("caos", "Modo caos (host)", cmd_caos)
